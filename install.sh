@@ -50,7 +50,7 @@ while true; do
             [[ -n "$domain" ]] || continue
             installer=$(mktemp) || continue
             if curl -fsSL --connect-timeout 10 --max-time 45 \
-                https://raw.githubusercontent.com/Grandova/Hitch/v1.0.1/install.sh -o "$installer"; then
+                https://raw.githubusercontent.com/Grandova/Hitch/main/install.sh -o "$installer"; then
                 bash "$installer" --domain "$domain"
             fi
             rm -f -- "$installer"
@@ -61,9 +61,14 @@ while true; do
         7) journalctl -u "$service" -n 100 --no-pager ;;
         8)
             installer=$(mktemp) || continue
-            if curl -fsSL --connect-timeout 10 --max-time 45 \
-                https://raw.githubusercontent.com/Grandova/Hitch/v1.0.1/install.sh -o "$installer"; then
-                bash "$installer" --update-only
+            ref=$(curl -fsSL --connect-timeout 5 --max-time 10 -H 'Accept: application/vnd.github.sha' \
+                https://api.github.com/repos/Grandova/Hitch/commits/main 2>/dev/null)
+            [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || ref=main
+            if curl -fsSL --retry 2 --connect-timeout 10 --max-time 45 \
+                "https://raw.githubusercontent.com/Grandova/Hitch/$ref/install.sh" -o "$installer" &&
+                bash "$installer" --update-only; then
+                rm -f -- "$installer"
+                exec /usr/local/bin/hitch-panel
             fi
             rm -f -- "$installer"
             ;;
@@ -105,8 +110,8 @@ install_panel() (
 
     local arch sha
     case "$(uname -s):$(uname -m)" in
-        Linux:x86_64) arch=amd64; sha=6c6e69eebc71bd6b78701ad846d0a97b25fcf741893377b9ac4e53adaeba7916 ;;
-        Linux:aarch64|Linux:arm64) arch=arm64; sha=9f5f3b7524cdf91cd48b79dddc254d236c739f8fc81de4f08465342aac985042 ;;
+        Linux:x86_64) arch=amd64; sha=4dcfef3d339c9a0a9e4664329c00e00019a7e109c573da24c5ece9a0a844b617 ;;
+        Linux:aarch64|Linux:arm64) arch=arm64; sha=abe686624cecedbe317457be0d137ac5bb545e4ea1c0bef8e832359c400b615b ;;
         *) echo "Hitch Panel 仅支持 Linux amd64 和 arm64。" >&2; exit 1 ;;
     esac
     [[ -d /run/systemd/system ]] || { echo "需要运行中的 systemd。" >&2; exit 1; }
@@ -192,11 +197,12 @@ install_panel() (
             cp -- "$HITCH_PANEL_PACKAGE_DIR/$asset" "$work/$asset"
         else
             curl -fsSL --retry 3 --connect-timeout 15 \
-                "https://github.com/Grandova/Hitch/releases/download/v1.0.1/$asset" -o "$work/$asset"
+                "https://github.com/Grandova/Hitch/releases/download/panel-v1.0.2/$asset" -o "$work/$asset"
         fi
         (cd "$work" && printf '%s  %s\n' "$sha" "$asset" | sha256sum -c -)
         gzip -dc "$work/$asset" > "$work/hitch-panel"
         chmod 755 "$work/hitch-panel"
+        [[ "$("$work/hitch-panel" --version)" == v1.0.2 ]] || { echo "面板版本校验失败，已停止安装。" >&2; exit 1; }
     fi
 
     if [[ ! -s "$install_dir/license.key" ]] || ! "$work/hitch-panel" --config "$config" --check-license --license-domain "$domain"; then

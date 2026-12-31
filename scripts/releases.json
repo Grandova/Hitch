@@ -1,0 +1,30 @@
+[
+  {
+    "tag_name": "v1.0.1",
+    "published_at": "2026-12-31T10:16:39Z",
+    "assets": [
+      {
+        "name": "hitch-linux-amd64.tar.gz",
+        "browser_download_url": "https://github.com/Grandova/Hitch/releases/download/v1.0.1/hitch-linux-amd64.tar.gz"
+      },
+      {
+        "name": "hitch-linux-arm64.tar.gz",
+        "browser_download_url": "https://github.com/Grandova/Hitch/releases/download/v1.0.1/hitch-linux-arm64.tar.gz"
+      }
+    ]
+  },
+  {
+    "tag_name": "v1.0.0",
+    "published_at": "2026-12-26T04:25:15Z",
+    "assets": [
+      {
+        "name": "hitch-linux-amd64.tar.gz",
+        "browser_download_url": "https://github.com/Grandova/Hitch/releases/download/v1.0.0/hitch-linux-amd64.tar.gz"
+      },
+      {
+        "name": "hitch-linux-arm64.tar.gz",
+        "browser_download_url": "https://github.com/Grandova/Hitch/releases/download/v1.0.0/hitch-linux-arm64.tar.gz"
+      }
+    ]
+  }
+]
