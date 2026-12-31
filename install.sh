@@ -86,13 +86,27 @@ SH
     install -Dm755 "$1" /usr/local/bin/hitch-panel
 }
 
+copy_database() {
+    python3 - "$1" "$2" <<'PY'
+import pathlib
+import sqlite3
+import sys
+
+source, target = map(pathlib.Path, sys.argv[1:])
+with sqlite3.connect(source.as_uri() + "?mode=ro", uri=True) as old:
+    old.execute("SELECT 1 FROM users LIMIT 1")
+    with sqlite3.connect(target) as new:
+        old.backup(new)
+PY
+}
+
 install_panel() (
     [[ $EUID -eq 0 ]] || { echo "请以 root 运行安装脚本。" >&2; exit 1; }
 
     local arch sha
     case "$(uname -s):$(uname -m)" in
-        Linux:x86_64) arch=amd64; sha=383f0d3a9ce370ea058cfe2ab8be9d5c2d52cb031e96ccc1b30ea2f1ab00281a ;;
-        Linux:aarch64|Linux:arm64) arch=arm64; sha=607fa9dc55f74149403aa72f930ac4f6c56c5659c68bcc774c1a7d4406414d98 ;;
+        Linux:x86_64) arch=amd64; sha=6c6e69eebc71bd6b78701ad846d0a97b25fcf741893377b9ac4e53adaeba7916 ;;
+        Linux:aarch64|Linux:arm64) arch=arm64; sha=9f5f3b7524cdf91cd48b79dddc254d236c739f8fc81de4f08465342aac985042 ;;
         *) echo "Hitch Panel 仅支持 Linux amd64 和 arm64。" >&2; exit 1 ;;
     esac
     [[ -d /run/systemd/system ]] || { echo "需要运行中的 systemd。" >&2; exit 1; }
@@ -110,6 +124,7 @@ install_panel() (
     local -a missing=()
     local command
     for command in curl gzip python3 certbot; do
+        [[ -n "$update_only" && "$command" == certbot ]] && continue
         command -v "$command" >/dev/null || missing+=("$command")
     done
     if (( ${#missing[@]} )); then
@@ -134,16 +149,24 @@ install_panel() (
     local cert_dir="/etc/letsencrypt/live/$cert_name"
     local asset="hitch-panel_linux_$arch.gz"
     local work previous_service="" switched=0 password="" had_config=0 previous_domain=""
+    local backup="" db_path="" snapshot=0
     if [[ -n "${1:-}" && ( ! -s "$config" || ! -x "$install_dir/hitch-panel" ) ]]; then
         echo "请先安装 Hitch Panel。" >&2
         exit 1
     fi
     mkdir -p "$install_dir/data"
+    exec 9<"$install_dir"
+    flock -n 9 || { echo "已有面板安装或更新正在运行。" >&2; exit 1; }
     work=$(mktemp -d "$install_dir/.install.XXXXXX")
     trap '
         status=$?
         if (( status != 0 && switched )); then
-            systemctl stop hitch-panel.service >/dev/null 2>&1 || true
+            if (( snapshot )); then
+                systemctl stop hitch-panel.service
+                copy_database "$backup/hitch-panel.db" "$db_path"
+            else
+                systemctl stop hitch-panel.service >/dev/null 2>&1 || true
+            fi
             if [[ -f "$work/previous-config.json" ]]; then
                 mv -f "$work/previous-config.json" "$config"
                 if [[ -f "$work/previous-binary" ]]; then mv -f "$work/previous-binary" "$install_dir/hitch-panel"; fi
@@ -154,11 +177,13 @@ install_panel() (
                 rm -f -- "$config"
             fi
             if [[ -n "$previous_service" ]]; then
-                systemctl start "$previous_service" >/dev/null 2>&1 || true
+                systemctl start "$previous_service"
             fi
+            if (( snapshot )); then echo "更新失败，已恢复升级前的程序、配置和数据库。" >&2; fi
         fi
         rm -rf -- "$work"
     ' EXIT
+    trap 'exit 1' HUP INT TERM
 
     if [[ -n "${1:-}" && -z "$update_only" ]]; then
         cp -p "$install_dir/hitch-panel" "$work/hitch-panel"
@@ -167,7 +192,7 @@ install_panel() (
             cp -- "$HITCH_PANEL_PACKAGE_DIR/$asset" "$work/$asset"
         else
             curl -fsSL --retry 3 --connect-timeout 15 \
-                "https://github.com/Grandova/Hitch/releases/download/panel-v1.0.0/$asset" -o "$work/$asset"
+                "https://github.com/Grandova/Hitch/releases/download/v1.0.1/$asset" -o "$work/$asset"
         fi
         (cd "$work" && printf '%s  %s\n' "$sha" "$asset" | sha256sum -c -)
         gzip -dc "$work/$asset" > "$work/hitch-panel"
@@ -210,7 +235,7 @@ install_panel() (
 
     if systemctl is-active --quiet hitch-panel.service; then
         previous_service=hitch-panel.service
-    elif systemctl is-active --quiet betraypanel.service; then
+    elif [[ -z "$update_only" ]] && systemctl is-active --quiet betraypanel.service; then
         previous_service=betraypanel.service
     fi
     if [[ -s "$config" ]]; then
@@ -221,12 +246,38 @@ install_panel() (
             cp -p "$install_dir/hitch-panel" "$work/previous-binary"
         fi
     fi
+    if [[ -n "$update_only" ]]; then
+        db_path=$(python3 - "$config" <<'PY'
+import json
+import pathlib
+import sys
+
+config = pathlib.Path(sys.argv[1])
+settings = json.loads(config.read_text())
+if not settings.get("master_key_secret") or not settings.get("jwt_secret"):
+    sys.exit("原面板配置缺少密钥，已停止更新。")
+db = config.parent / settings.get("db_path", "data/hitch-panel.db")
+if not db.is_file() or not db.stat().st_size:
+    sys.exit(f"未找到原面板数据库，已停止更新: {db}")
+print(db.resolve())
+PY
+        )
+        backup="$install_dir/backup-$(date +%Y%m%d-%H%M%S)-${work##*.}"
+        mkdir "$work/backup"
+        ln "$work/previous-binary" "$work/backup/hitch-panel"
+        cp -p "$work/previous-config.json" "$work/backup/config.json"
+        cp -p "$install_dir/license.key" "$install_dir/license.id" "$work/backup/"
+    fi
     if [[ -n "$previous_service" ]]; then
         systemctl stop "$previous_service"
     fi
     switched=1
 
     if [[ -n "$update_only" ]]; then
+        copy_database "$db_path" "$work/backup/hitch-panel.db"
+        mv -T "$work/backup" "$backup"
+        snapshot=1
+        echo "升级前备份: $backup"
         mv -f "$work/hitch-panel" "$install_dir/hitch-panel"
         systemctl restart hitch-panel.service
         python3 - "$config" <<'PY'
@@ -251,8 +302,9 @@ for _ in range(40):
 else:
     sys.exit(f"Hitch Panel HTTPS 验证失败: {last}")
 PY
-        switched=0
+        systemctl is-active --quiet hitch-panel.service
         install_command "$work/command"
+        switched=0
         echo "Hitch Panel 已更新，原配置和数据已保留。"
         "$install_dir/hitch-panel" --version
         exit 0
@@ -407,6 +459,15 @@ SH
     fi
 )
 
+if [[ -s /opt/hitch-panel/config.json && -x /opt/hitch-panel/hitch-panel ]]; then
+    if (( $# == 0 )); then
+        set -- --update-only
+    fi
+elif [[ -e /opt/hitch-panel/config.json || -e /opt/hitch-panel/hitch-panel ]] || compgen -G '/opt/hitch-panel/data/*' >/dev/null; then
+    echo "检测到旧面板数据，但缺少完整的 Hitch Panel 安装，已停止以保留数据。" >&2
+    exit 1
+fi
+
 case "${1:-}" in
     --menu-only)
         [[ $# -eq 1 && $EUID -eq 0 && -x /opt/hitch-panel/hitch-panel && -s /opt/hitch-panel/config.json ]] ||
@@ -424,6 +485,7 @@ case "${1:-}" in
         [[ $# -eq 1 && $EUID -eq 0 && -x /opt/hitch-panel/hitch-panel && -s /opt/hitch-panel/config.json ]] ||
             { echo "请在已安装 Hitch Panel 的服务器上以 root 运行。" >&2; exit 1; }
         domain=$(python3 -c 'import json; print(json.load(open("/opt/hitch-panel/config.json"))["domain"])')
+        [[ -n "$domain" ]] || { echo "原面板未配置域名，已停止更新。" >&2; exit 1; }
         install_panel "$domain" update
         ;;
     "") install_panel ;;
