@@ -50,7 +50,7 @@ while true; do
             [[ -n "$domain" ]] || continue
             installer=$(mktemp) || continue
             if curl -fsSL --connect-timeout 10 --max-time 45 \
-                https://raw.githubusercontent.com/Grandova/Hitch/main/install.sh -o "$installer"; then
+                https://raw.githubusercontent.com/Grandova/Hitch/refs/heads/main/install.sh -o "$installer"; then
                 bash "$installer" --domain "$domain"
             fi
             rm -f -- "$installer"
@@ -62,7 +62,7 @@ while true; do
         8)
             installer=$(mktemp) || continue
             if curl -fsSL --connect-timeout 10 --max-time 45 \
-                https://raw.githubusercontent.com/Grandova/Hitch/main/install.sh -o "$installer"; then
+                https://raw.githubusercontent.com/Grandova/Hitch/refs/heads/main/install.sh -o "$installer"; then
                 bash "$installer" --update-only
             fi
             rm -f -- "$installer"
