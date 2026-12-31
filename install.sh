@@ -110,8 +110,8 @@ install_panel() (
 
     local arch sha
     case "$(uname -s):$(uname -m)" in
-        Linux:x86_64) arch=amd64; sha=4dcfef3d339c9a0a9e4664329c00e00019a7e109c573da24c5ece9a0a844b617 ;;
-        Linux:aarch64|Linux:arm64) arch=arm64; sha=abe686624cecedbe317457be0d137ac5bb545e4ea1c0bef8e832359c400b615b ;;
+        Linux:x86_64) arch=amd64; sha=3138389d57f269a4a882be7ac1a3ef9aa81b6e93867de8264e72dc79f425348c ;;
+        Linux:aarch64|Linux:arm64) arch=arm64; sha=8b4a1f4a3ca3eaf06fc25bcae36e8ed4d808986fca41497f01bd4efe92676d4a ;;
         *) echo "Hitch Panel 仅支持 Linux amd64 和 arm64。" >&2; exit 1 ;;
     esac
     [[ -d /run/systemd/system ]] || { echo "需要运行中的 systemd。" >&2; exit 1; }
@@ -197,12 +197,12 @@ install_panel() (
             cp -- "$HITCH_PANEL_PACKAGE_DIR/$asset" "$work/$asset"
         else
             curl -fsSL --retry 3 --connect-timeout 15 \
-                "https://github.com/Grandova/Hitch/releases/download/panel-v1.0.2/$asset" -o "$work/$asset"
+                "https://github.com/Grandova/Hitch/releases/download/v1.0.1/$asset" -o "$work/$asset"
         fi
         (cd "$work" && printf '%s  %s\n' "$sha" "$asset" | sha256sum -c -)
         gzip -dc "$work/$asset" > "$work/hitch-panel"
         chmod 755 "$work/hitch-panel"
-        [[ "$("$work/hitch-panel" --version)" == v1.0.2 ]] || { echo "面板版本校验失败，已停止安装。" >&2; exit 1; }
+        [[ "$("$work/hitch-panel" --version)" == v1.0.1 ]] || { echo "面板版本校验失败，已停止安装。" >&2; exit 1; }
     fi
 
     if [[ ! -s "$install_dir/license.key" ]] || ! "$work/hitch-panel" --config "$config" --check-license --license-domain "$domain"; then
